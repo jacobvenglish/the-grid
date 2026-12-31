@@ -1,8 +1,8 @@
 // /api/items
 // GET  -> list items, newest first. ?q=words&tag=name to filter.
-// POST -> upload one image (form fields: file, width, height, source_url).
+// POST -> upload one image (form fields: file, width, height, source_url, thumb).
 
-import { shapeItem, ITEM_SELECT, cleanFilename, cleanTag, json, fail } from '../../../lib/db.js';
+import { shapeItem, ITEM_SELECT, cleanFilename, cleanTag, json, fail, EXT, storeImage } from '../../../lib/db.js';
 
 const TAG_MATCH = `EXISTS (SELECT 1 FROM item_tags it JOIN tags t ON t.id = it.tag_id
                    WHERE it.item_id = i.id AND it.approved = 1 AND t.name LIKE ?)`;
@@ -33,11 +33,6 @@ export async function onRequestGet({ request, env }) {
   return json(results.map(shapeItem));
 }
 
-const EXT = {
-  'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif',
-  'image/webp': 'webp', 'image/avif': 'avif', 'image/svg+xml': 'svg',
-};
-
 export async function onRequestPost({ request, env }) {
   const form = await request.formData();
   const file = form.get('file');
@@ -47,11 +42,7 @@ export async function onRequestPost({ request, env }) {
   if (file.size > 50 * 1024 * 1024) return fail('File is over 50 MB', 413);
 
   const id = crypto.randomUUID();
-  const key = `${id}.${EXT[file.type]}`;
-
-  await env.BUCKET.put(key, await file.arrayBuffer(), {
-    httpMetadata: { contentType: file.type },
-  });
+  const key = await storeImage(env, file);
 
   const width = parseInt(form.get('width'), 10) || null;
   const height = parseInt(form.get('height'), 10) || null;
@@ -77,6 +68,16 @@ export async function onRequestPost({ request, env }) {
     ).bind(id, name));
   }
   await env.DB.batch(stmts);
+
+  // The small version for phones. If this part fails the image is still saved, and the
+  // thumbnail gets made later.
+  const thumb = form.get('thumb');
+  if (thumb && typeof thumb !== 'string' && EXT[thumb.type]) {
+    try {
+      const thumbKey = await storeImage(env, thumb);
+      await env.DB.prepare('UPDATE items SET thumb_key = ? WHERE id = ?').bind(thumbKey, id).run();
+    } catch (e) { console.error('Thumbnail not saved', e); }
+  }
 
   const row = await env.DB.prepare(`${ITEM_SELECT} WHERE i.id = ?`).bind(id).first();
   return json(shapeItem(row), 201);

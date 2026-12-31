@@ -106,13 +106,16 @@ function renderGrid() {
   const cols = Array.from({ length: shownColumns }, () => ({ node: el('div', { class: 'col' }), height: 0 }));
   grid.append(...cols.map((c) => c.node));
   for (const item of state.items) {
+    // Phones load the small version. Bigger screens load the full image, so dragging
+    // one straight into Figma or Illustrator still gives you full quality.
     const img = el('img', {
-      src: item.url,
+      src: (phone.matches && item.thumb_url) || item.url,
       alt: item.filename,
       loading: 'lazy',
       decoding: 'async',
       width: item.width || undefined,
       height: item.height || undefined,
+      onload: (e) => addMissingThumb(item, e.target),
     });
     const caption = el('span', { class: 'cap' },
       el('span', { text: item.tags[0] || 'untagged' }),
@@ -233,7 +236,16 @@ function closePanel() {
   if (history.state?.panel) history.back();
 }
 
-window.addEventListener('popstate', () => { if (state.selectedId && !history.state?.panel) hidePanel(); });
+window.addEventListener('popstate', () => {
+  if (!state.selectedId || history.state?.panel) return;
+  // With the crop screen open, going back closes that and leaves the image open.
+  if ($('#editor').open) {
+    history.pushState({ panel: true }, '');
+    if (!editor.saving) $('#editor').close();
+    return;
+  }
+  hidePanel();
+});
 
 function currentItem() {
   return state.items.find((i) => i.id === state.selectedId);
@@ -298,11 +310,17 @@ function renderItemTags(item) {
   ));
 }
 
+// A crop can be saved as a different file type than the original, so match the ending to it.
+function downloadName(item) {
+  if (!item.edit) return item.filename;
+  return `${item.filename.replace(/\.[a-z0-9]{2,4}$/i, '')}.${item.url.split('.').pop()}`;
+}
+
 // Opens the phone's share menu with the actual image, for Save to Photos, AirDrop, Messages and so on.
 async function shareItem(item) {
   try {
     const blob = await (await fetch(item.url)).blob();
-    const file = new File([blob], item.filename, { type: item.mime });
+    const file = new File([blob], downloadName(item), { type: blob.type });
     if (!navigator.canShare?.({ files: [file] })) throw new Error('this file type cannot be shared here');
     await navigator.share({ files: [file] });
   } catch (e) {
@@ -348,6 +366,7 @@ function renderPanel() {
   const meta = el('div', { class: 'meta' },
     `SAVED ${shortDate(item.created_at)}`,
     item.width ? ` · ${item.width}×${item.height}` : '',
+    item.edit ? ' · CROPPED' : '',
     source ? ' · ' : '',
     source ? el('a', { href: source, target: '_blank', rel: 'noopener noreferrer', text: hostOf(source) || 'SOURCE' }) : '',
   );
@@ -403,7 +422,8 @@ function renderPanel() {
       el('div', { class: 'saved', id: 'savedFlag' }),
       el('div', { class: 'actions' },
         canShare ? el('button', { class: 'btn primary wide', onclick: () => shareItem(item) }, 'SHARE OR SAVE TO PHOTOS') : '',
-        el('a', { class: canShare ? 'btn' : 'btn primary', href: item.url, download: item.filename, text: 'DOWNLOAD' }),
+        canEdit(item) ? el('button', { class: 'btn', onclick: () => openEditor(item) }, 'CROP + ROTATE') : '',
+        el('a', { class: canShare ? 'btn' : 'btn primary', href: item.url, download: downloadName(item), text: 'DOWNLOAD' }),
         el('a', { class: 'btn', href: item.url, target: '_blank', rel: 'noopener', text: 'OPEN FULL' }),
         el('button', { class: 'btn danger', onclick: () => removeItem(item) }, 'DELETE'),
       ),
@@ -426,19 +446,306 @@ async function removeItem(item) {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (document.querySelector('dialog[open]')) return; // Escape closes the dialog first
   if (e.key === 'Escape' && state.selectedId) closePanel();
+});
+
+// ---------- thumbnails ----------
+
+const THUMB_WIDTH = 640;
+
+// GIFs would lose their animation and SVGs their vectors, so those are left as they are.
+function canEdit(item) {
+  return !['image/gif', 'image/svg+xml'].includes(item.mime);
+}
+
+function toBlob(canvas, type, quality) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('the image is too large for this device'))), type, quality);
+  });
+}
+
+async function makeThumb(source, width, height) {
+  const scale = Math.min(1, THUMB_WIDTH / width);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width * scale));
+  canvas.height = Math.max(1, Math.round(height * scale));
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const blob = await toBlob(canvas, 'image/webp', 0.8);
+  // Safari can't write WebP and hands back a PNG, so use JPEG there.
+  return blob.type === 'image/webp' ? blob : toBlob(canvas, 'image/jpeg', 0.8);
+}
+
+// Images saved before thumbnails existed get one the first time they show up in the grid.
+// The full image has just loaded at that point, so nothing extra is downloaded.
+const thumbTried = new Set();
+let thumbQueue = Promise.resolve();
+
+function addMissingThumb(item, img) {
+  if (item.thumb_url || item.edit || !canEdit(item) || thumbTried.has(item.id)) return;
+  thumbTried.add(item.id);
+  thumbQueue = thumbQueue.then(async () => {
+    const form = new FormData();
+    form.append('kind', 'thumb');
+    form.append('thumb', await makeThumb(img, img.naturalWidth, img.naturalHeight));
+    const updated = await api(`/api/items/${item.id}`, { method: 'PUT', body: form });
+    if (!item.edit) item.thumb_url = updated.thumb_url;
+  }).catch((e) => console.warn(`No thumbnail for ${item.filename}:`, e.message));
+}
+
+// ---------- crop and rotate ----------
+
+// `crop` is in fractions (0 to 1) of the image after turning, so it works at any screen size.
+const editor = { item: null, img: null, turn: 0, crop: null, shape: 'free', saving: false };
+const FULL = { x: 0, y: 0, w: 1, h: 1 };
+
+// The image's size once turned.
+function turnedSize() {
+  const { naturalWidth: w, naturalHeight: h } = editor.img;
+  return editor.turn % 180 ? { w: h, h: w } : { w, h };
+}
+
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('the image did not load'));
+    img.src = url;
+  });
+}
+
+// Always starts from the original, with your last crop in place, so you can widen it again.
+async function openEditor(item) {
+  try {
+    $('#savedFlag').textContent = 'OPENING';
+    const img = await loadImage(item.original_url);
+    if (state.selectedId !== item.id || $('#editor').open) return;
+    $('#savedFlag').textContent = '';
+    Object.assign(editor, {
+      item, img, turn: item.edit?.turn || 0, crop: { ...(item.edit?.crop || FULL) }, shape: 'free',
+    });
+    $('#editor').showModal();
+    drawEditor();
+  } catch (e) {
+    alert(`Could not open the crop tool: ${e.message}`);
+  }
+}
+
+// Draws part of the turned image onto a canvas. x and y are the top left corner, in image pixels.
+function drawTurned(ctx, scale, x, y) {
+  const { w, h } = turnedSize();
+  ctx.imageSmoothingQuality = 'high';
+  ctx.scale(scale, scale);
+  ctx.translate(-x, -y);
+  if (editor.turn === 90) ctx.translate(w, 0);
+  if (editor.turn === 180) ctx.translate(w, h);
+  if (editor.turn === 270) ctx.translate(0, h);
+  ctx.rotate(editor.turn * Math.PI / 180);
+  ctx.drawImage(editor.img, 0, 0);
+}
+
+function drawEditor() {
+  const stage = $('#editorStage');
+  const style = getComputedStyle(stage);
+  const roomW = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const roomH = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  const size = turnedSize();
+  const fit = Math.min(roomW / size.w, roomH / size.h);
+  const w = Math.max(1, size.w * fit);
+  const h = Math.max(1, size.h * fit);
+  $('#editorFrame').style.width = `${w}px`;
+  $('#editorFrame').style.height = `${h}px`;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const canvas = $('#editorCanvas');
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  drawTurned(canvas.getContext('2d'), canvas.width / size.w, 0, 0);
+  drawCrop();
+}
+
+function drawCrop() {
+  const c = editor.crop;
+  for (const node of [$('#editorBox'), $('#editorHole')]) {
+    node.style.left = `${c.x * 100}%`;
+    node.style.top = `${c.y * 100}%`;
+    node.style.width = `${c.w * 100}%`;
+    node.style.height = `${c.h * 100}%`;
+  }
+  for (const b of $('#editorShapes').children) {
+    b.setAttribute('aria-pressed', String(b.dataset.shape === editor.shape));
+  }
+}
+
+// Width divided by height for the chosen shape, or 0 for free.
+function shapeRatio() {
+  const { w, h } = turnedSize();
+  return { free: 0, original: w / h, square: 1, portrait: 4 / 5 }[editor.shape];
+}
+
+// Fits the chosen shape as large as it goes inside the image, staying centered on the current crop.
+function setShape(shape) {
+  editor.shape = shape;
+  const ratio = shapeRatio();
+  if (ratio) {
+    const size = turnedSize();
+    const c = editor.crop;
+    const r = ratio * size.h / size.w; // the same ratio, in fractions of the image
+    const w = Math.min(1, r);
+    const h = w / r;
+    const clamp = (v, max) => Math.min(Math.max(0, v), max);
+    editor.crop = { x: clamp(c.x + c.w / 2 - w / 2, 1 - w), y: clamp(c.y + c.h / 2 - h / 2, 1 - h), w, h };
+  }
+  drawCrop();
+}
+
+$('#editorShapes').addEventListener('click', (e) => {
+  if (e.target.dataset.shape) setShape(e.target.dataset.shape);
+});
+
+$('#editorRotate').addEventListener('click', () => {
+  const c = editor.crop;
+  editor.turn = (editor.turn + 90) % 360;
+  editor.crop = { x: Math.max(0, 1 - c.y - c.h), y: c.x, w: c.h, h: c.w }; // the crop turns with the image
+  if (editor.shape === 'portrait') setShape('portrait');
+  drawEditor();
+});
+
+$('#editorReset').addEventListener('click', () => {
+  Object.assign(editor, { turn: 0, crop: { ...FULL }, shape: 'free' });
+  drawEditor();
+});
+
+$('#editorCancel').addEventListener('click', () => $('#editor').close());
+$('#editor').addEventListener('cancel', (e) => { if (editor.saving) e.preventDefault(); });
+$('#editor').addEventListener('close', () => { editor.img = null; });
+window.addEventListener('resize', () => { if ($('#editor').open && editor.img) drawEditor(); });
+
+// Drag a corner to resize, or the middle to move.
+$('#editorBox').addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary || editor.saving) return;
+  e.preventDefault();
+  const box = $('#editorBox');
+  const { width: W, height: H } = $('#editorFrame').getBoundingClientRect();
+  const c = editor.crop;
+  const start = { x: c.x * W, y: c.y * H, w: c.w * W, h: c.h * H };
+  const corner = e.target.dataset.corner?.split(',').map(Number);
+  const ratio = shapeRatio();
+  box.setPointerCapture(e.pointerId);
+
+  const move = (ev) => {
+    if (ev.pointerId !== e.pointerId) return;
+    const dx = ev.clientX - e.clientX;
+    const dy = ev.clientY - e.clientY;
+    let { x, y, w, h } = start;
+    if (!corner) {
+      x = Math.min(Math.max(0, x + dx), W - w);
+      y = Math.min(Math.max(0, y + dy), H - h);
+    } else {
+      const [right, bottom] = corner;
+      const maxW = right ? W - x : x + w; // room between the opposite corner and the edge
+      const maxH = bottom ? H - y : y + h;
+      let nw = Math.min(Math.max(w + (right ? dx : -dx), Math.min(40, maxW)), maxW);
+      let nh = Math.min(Math.max(h + (bottom ? dy : -dy), Math.min(40, maxH)), maxH);
+      if (ratio) {
+        nw = Math.min(Math.max(nw, nh * ratio), maxW, maxH * ratio);
+        nh = nw / ratio;
+      }
+      if (!right) x += w - nw;
+      if (!bottom) y += h - nh;
+      w = nw;
+      h = nh;
+    }
+    editor.crop = { x: Math.max(0, x / W), y: Math.max(0, y / H), w: Math.min(1, w / W), h: Math.min(1, h / H) };
+    drawCrop();
+  };
+  const stop = (ev) => {
+    if (ev.pointerId !== e.pointerId) return;
+    box.removeEventListener('pointermove', move);
+    box.removeEventListener('pointerup', stop);
+    box.removeEventListener('pointercancel', stop);
+  };
+  box.addEventListener('pointermove', move);
+  box.addEventListener('pointerup', stop);
+  box.addEventListener('pointercancel', stop);
+});
+
+// Phones run out of memory on very large canvases, so crops saved there top out at 16 megapixels.
+const MAX_PIXELS = phone.matches || navigator.maxTouchPoints > 0 ? 16e6 : 100e6;
+
+async function buildEdit() {
+  const { item, turn, crop } = editor;
+  const size = turnedSize();
+  const x = Math.round(crop.x * size.w);
+  const y = Math.round(crop.y * size.h);
+  const w = Math.max(1, Math.min(size.w - x, Math.round(crop.w * size.w)));
+  const h = Math.max(1, Math.min(size.h - y, Math.round(crop.h * size.h)));
+  const scale = Math.min(1, Math.sqrt(MAX_PIXELS / (w * h)));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(w * scale));
+  canvas.height = Math.max(1, Math.floor(h * scale));
+  drawTurned(canvas.getContext('2d'), scale, x, y);
+
+  // JPEGs stay JPEGs. Everything else can have see-through areas, so it becomes a PNG.
+  const file = await toBlob(canvas, item.mime === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.93);
+  const form = new FormData();
+  form.append('kind', 'edit');
+  form.append('file', file);
+  form.append('thumb', await makeThumb(canvas, canvas.width, canvas.height));
+  form.append('width', canvas.width);
+  form.append('height', canvas.height);
+  form.append('turn', turn);
+  form.append('crop', JSON.stringify(crop));
+  return form;
+}
+
+$('#editorSave').addEventListener('click', async () => {
+  if (editor.saving) return;
+  const { item, turn, crop } = editor;
+  const untouched = turn === 0 && crop.x < 0.001 && crop.y < 0.001 && crop.w > 0.999 && crop.h > 0.999;
+  const buttons = [...document.querySelectorAll('.editor-tools button')];
+  editor.saving = true;
+  buttons.forEach((b) => { b.disabled = true; });
+  $('#editorSave').textContent = 'SAVING';
+  try {
+    if (!untouched || item.edit) {
+      let form;
+      if (untouched) {
+        form = new FormData();
+        form.append('kind', 'reset');
+      } else {
+        form = await buildEdit();
+      }
+      Object.assign(item, await api(`/api/items/${item.id}`, { method: 'PUT', body: form }));
+      renderGrid();
+      renderPanel();
+    }
+    $('#editor').close();
+  } catch (e) {
+    alert(`Could not save the crop: ${e.message}`);
+  } finally {
+    editor.saving = false;
+    buttons.forEach((b) => { b.disabled = false; });
+    $('#editorSave').textContent = 'SAVE';
+  }
 });
 
 // ---------- uploads ----------
 
-async function imageSize(file) {
+// Reads an image's size and makes its thumbnail before uploading.
+async function readImage(file) {
   try {
     const bmp = await createImageBitmap(file);
-    const size = { width: bmp.width, height: bmp.height };
+    const info = { width: bmp.width, height: bmp.height, thumb: null };
+    if (canEdit({ mime: file.type })) info.thumb = await makeThumb(bmp, bmp.width, bmp.height).catch(() => null);
     bmp.close();
-    return size;
+    return info;
   } catch {
-    return { width: '', height: '' };
+    return { width: '', height: '', thumb: null };
   }
 }
 
@@ -499,11 +806,12 @@ async function uploadFiles(fileList, sourceUrl = '') {
     setStatus(`UPLOADING ${n}/${files.length}`);
     $('#fab').textContent = `${n}/${files.length}`;
     $('#fab').disabled = true;
-    const { width, height } = await imageSize(file);
+    const { width, height, thumb } = await readImage(file);
     const form = new FormData();
     form.append('file', file);
     form.append('width', width);
     form.append('height', height);
+    if (thumb) form.append('thumb', thumb);
     if (details.source) form.append('source_url', details.source);
     if (details.tags) form.append('tags', details.tags);
     if (details.note) form.append('note', details.note);

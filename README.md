@@ -56,6 +56,7 @@ Access stops anyone who isn't you at the door. `functions/_middleware.js` is a s
 - **Add:** the button, drag and drop, or paste a screenshot with Cmd+V. Dragging an image from another website also saves that site's link.
 - **Find:** search matches filenames, notes, source links and tags. Click a tag in the sidebar to filter.
 - **Edit:** click an image to open its panel. Rename it, add tags (Enter or comma), write a note, add a source link.
+- **Crop:** open an image and hit Crop + Rotate. The original is always kept, and Reset brings it back.
 - **To Figma or Illustrator:** drag an image straight out of the grid or panel, or hit Download.
 - **Accent color:** change `--accent` at the top of `public/style.css`. `#00E5FF` is cyan, `#FF5F1F` is Legacy orange.
 

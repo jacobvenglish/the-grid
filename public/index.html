@@ -91,6 +91,32 @@
     </form>
   </dialog>
 
+  <dialog class="editor" id="editor" aria-label="Crop and rotate">
+    <div class="editor-stage" id="editorStage">
+      <div class="editor-frame" id="editorFrame">
+        <canvas id="editorCanvas"></canvas>
+        <div class="editor-shade"><div id="editorHole"></div></div>
+        <div class="editor-box" id="editorBox">
+          <span data-corner="0,0"></span><span data-corner="1,0"></span>
+          <span data-corner="0,1"></span><span data-corner="1,1"></span>
+        </div>
+      </div>
+    </div>
+    <div class="editor-tools">
+      <button class="btn" id="editorRotate">ROTATE 90°</button>
+      <div class="editor-shapes" id="editorShapes" role="group" aria-label="Crop shape">
+        <button class="btn" data-shape="free">FREE</button>
+        <button class="btn" data-shape="original">ORIGINAL</button>
+        <button class="btn" data-shape="square">1:1</button>
+        <button class="btn" data-shape="portrait">4:5</button>
+      </div>
+      <button class="btn" id="editorReset">RESET</button>
+      <span class="editor-gap"></span>
+      <button class="btn" id="editorCancel">CANCEL</button>
+      <button class="btn primary" id="editorSave">SAVE</button>
+    </div>
+  </dialog>
+
   <div class="dropzone" id="dropzone" hidden>
     <div class="mono">DROP TO ADD TO THE GRID</div>
   </div>
