@@ -183,16 +183,17 @@ button { cursor: pointer; }
   /* Add button, by your thumb */
   .fab { display: block; position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); z-index: 10; min-width: 96px; height: 56px; padding: 0 20px; border: 1px solid var(--ink); background: var(--ink); color: var(--bg); font-size: 14px; box-shadow: 0 0 16px var(--accent); }
 
-  /* An open image fills the screen */
-  body.panel-open { overflow: hidden; }
-  .panel { position: fixed; inset: 0; max-width: none; max-height: none; z-index: 20; border-left: 0; overscroll-behavior: contain; padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); }
+  /* An open image takes over the whole page and scrolls like a normal one */
+  .panel-open .top, .panel-open .side, .panel-open .main, .panel-open .fab { display: none; }
+  .panel { position: static; max-width: none; max-height: none; min-height: 100dvh; overflow: visible; border-left: 0; padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); }
+  body:has(.editor[open]) .panel { visibility: hidden; }
   .panel-bar { display: flex; align-items: center; position: sticky; top: 0; z-index: 2; height: calc(53px + var(--safe-t)); padding-top: var(--safe-t); background: var(--bg); border-bottom: 1px solid var(--ink); }
   .panel-bar button { width: 52px; height: 52px; border: 0; border-right: 1px solid var(--ink); background: none; font-size: 18px; }
   .panel-bar button:disabled { color: #BBB; }
   .panel-bar span { padding-left: 16px; color: var(--quiet); }
   .panel .close { position: fixed; top: var(--safe-t); right: var(--safe-r); z-index: 3; width: 52px; height: 52px; border: 0; border-left: 1px solid var(--ink); font-size: 22px; }
   .panel .preview { max-height: 58dvh; touch-action: pan-y pinch-zoom; }
-  .panel .inner { padding: 20px 16px 32px; }
+  .panel .inner { padding: 20px 16px 96px; }
   .panel input.name { min-height: 44px; margin: 0; padding: 4px 10px; font-size: 17px; }
   .panel .meta { line-height: 1.6; overflow-wrap: anywhere; }
   .panel .meta a { display: inline-block; padding: 8px 0; }

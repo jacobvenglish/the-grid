@@ -207,12 +207,19 @@ window.addEventListener('resize', () => { if (columnCount() !== shownColumns) re
 
 // ---------- detail panel ----------
 
+// On phones an open image replaces the page instead of floating over it, so Safari's
+// toolbar can't cut the bottom off. This remembers where you were in the library.
+let libraryScroll = 0;
+if (phone.matches) history.scrollRestoration = 'manual';
+
 function select(id) {
   finishEditing();
+  if ($('#panel').hidden) libraryScroll = window.scrollY;
   state.selectedId = id;
   document.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', c.dataset.id === id));
   renderPanel();
   $('#panel').scrollTop = 0;
+  if (phone.matches) window.scrollTo(0, 0);
   // On phones the panel fills the screen, so the back button or back swipe should close it.
   if (phone.matches && !history.state?.panel) history.pushState({ panel: true }, '');
 }
@@ -224,10 +231,14 @@ function finishEditing() {
 
 function hidePanel() {
   finishEditing();
-  if (phone.matches) document.querySelector('.card.sel')?.scrollIntoView({ block: 'nearest' });
+  const wasOpen = !$('#panel').hidden;
   state.selectedId = null;
   $('#panel').hidden = true;
   document.body.classList.remove('panel-open');
+  if (phone.matches && wasOpen) {
+    window.scrollTo(0, libraryScroll);
+    document.querySelector('.card.sel')?.scrollIntoView({ block: 'nearest' });
+  }
   document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
 }
 
