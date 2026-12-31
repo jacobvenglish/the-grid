@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>The Grid</title>
   <meta name="theme-color" content="#FAFAFA">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -19,7 +19,7 @@
     </a>
     <div class="search">
       <label for="search" class="mono">SEARCH</label>
-      <input id="search" type="search" placeholder="words, tags, notes, sources" autocomplete="off">
+      <input id="search" type="search" placeholder="words, tags, notes, sources" aria-label="Search" autocomplete="off" autocapitalize="none" enterkeyhint="search">
     </div>
     <nav class="queues" aria-label="Queues">
       <span class="queue soon mono" title="Coming in phase 5">TRIAGE</span>
@@ -31,7 +31,7 @@
   <div class="body">
     <aside class="side">
       <button class="upload-btn mono" id="uploadBtn">+ ADD IMAGES</button>
-      <input type="file" id="fileInput" accept="image/*" multiple hidden>
+      <input type="file" id="fileInput" accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/svg+xml" multiple hidden>
       <p class="hint">Or drop images anywhere, or paste with Cmd+V.</p>
 
       <div class="side-group">
@@ -63,6 +63,8 @@
     <aside class="panel" id="panel" hidden aria-label="Selected item"></aside>
   </div>
 
+  <button class="fab mono" id="fab" aria-label="Add images">+ ADD</button>
+
   <dialog class="sheet" id="batchSheet" aria-labelledby="batchTitle">
     <form method="dialog" class="sheet-inner" id="batchForm">
       <div class="sheet-head">
@@ -72,7 +74,7 @@
       <div class="thumbs" id="batchThumbs"></div>
       <div class="row">
         <label for="batchTags" class="label mono">TAGS FOR ALL</label>
-        <input id="batchTags" type="text" placeholder="poster, serif, grain" autocomplete="off">
+        <input id="batchTags" type="text" placeholder="poster, serif, grain" autocomplete="off" autocapitalize="none">
       </div>
       <div class="row">
         <label for="batchNote" class="label mono">NOTE FOR ALL</label>

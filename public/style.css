@@ -90,6 +90,11 @@ button { cursor: pointer; }
 .panel-wrap { position: relative; }
 .saved { color: var(--quiet); font-family: var(--mono); font-size: 11px; min-height: 14px; }
 
+.tag-entry { display: flex; gap: 8px; }
+.tag-entry input { flex: 1; min-width: 0; }
+/* These only show in the phone layout below. */
+.tag-entry .btn, .panel-bar, .fab { display: none; }
+
 /* Batch upload sheet */
 .sheet { border: 1px solid var(--ink); border-radius: 0; padding: 0; width: min(560px, calc(100vw - 32px)); background: var(--bg); color: var(--ink); box-shadow: 0 0 24px var(--accent); }
 .sheet::backdrop { background: rgba(10, 10, 10, 0.4); }
@@ -105,15 +110,89 @@ button { cursor: pointer; }
 /* Drop overlay */
 .dropzone { position: fixed; inset: 16px; border: 2px dashed var(--accent); background: rgba(250, 250, 250, 0.92); box-shadow: inset 0 0 40px var(--accent); display: grid; place-items: center; z-index: 50; font-size: 16px; }
 
-/* Phone and small tablet: panel becomes a full-screen sheet */
-@media (max-width: 900px) {
-  .side { max-width: none; border-right: 0; border-bottom: 1px solid var(--ink); flex-basis: 100%; }
-  .tag-list { flex-direction: row; flex-wrap: wrap; gap: 6px; max-height: none; }
-  .tag-list .side-link { width: auto; margin: 0; border: 1px solid var(--ink); font-size: 13px; }
-  .queues { width: 100%; border-left: 0; border-top: 1px solid var(--ink); }
-  .queue { flex: 1; justify-content: center; min-height: 48px; }
-  .panel { position: fixed; inset: 0; max-width: none; max-height: none; z-index: 20; border-left: 0; }
-  .grid { columns: 150px; column-gap: 10px; }
-  .card { margin-bottom: 10px; }
-  .board { padding: 12px; }
+/* Phone layout: phones, small tablets, and a phone held sideways.
+   Keep this query in step with `phone` at the top of app.js. */
+@media (max-width: 900px), (pointer: coarse) and (max-height: 500px) {
+  :root {
+    --safe-l: env(safe-area-inset-left, 0px);
+    --safe-r: env(safe-area-inset-right, 0px);
+    --safe-t: env(safe-area-inset-top, 0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --top-h: calc(57px + var(--safe-t));
+  }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  button, a, input, textarea { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  /* Below 16px, iPhones zoom the page in when you tap a field. */
+  .search input, .panel input[type=text], .panel input[type=url], .panel textarea, .sheet input, .sheet textarea { font-size: 16px; }
+
+  /* One slim row: logo and search */
+  .top { flex-wrap: nowrap; height: var(--top-h); padding: var(--safe-t) var(--safe-r) 0 var(--safe-l); }
+  .brand { min-height: 0; padding: 0 17px; }
+  .brand span, .search label, .queues { display: none; }
+  .search { flex: 1; min-width: 0; padding: 6px 12px; }
+  .search input { height: 44px; -webkit-appearance: none; appearance: none; }
+
+  .main { min-height: calc(100dvh - var(--top-h) - 57px); }
+
+  /* Tags become one row you swipe sideways, always in reach */
+  .body { display: block; min-height: calc(100dvh - var(--top-h)); }
+  .side { max-width: none; flex-direction: row; align-items: center; gap: 6px; padding: 6px calc(12px + var(--safe-r)) 6px calc(12px + var(--safe-l)); border-right: 0; border-bottom: 1px solid var(--ink); background: var(--bg); position: sticky; top: var(--top-h); z-index: 4; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .side::-webkit-scrollbar { display: none; }
+  .side-group, .tag-list { display: contents; }
+  .side .label, .upload-btn, .hint { display: none; }
+  .side-link { flex: none; width: auto; margin: 0; min-height: 44px; padding: 0 14px; border: 1px solid var(--ink); font-size: 14px; white-space: nowrap; }
+  .side-link.on { background: var(--accent); color: var(--ink); }
+  .side-link.on .count { color: var(--ink); }
+  .tag-list .empty-note { margin: 0 6px; white-space: nowrap; }
+
+  /* The tag row and search box already show what's filtered, so only the count stays */
+  .filterbar { min-height: 0; padding: 10px calc(12px + var(--safe-r)) 10px calc(12px + var(--safe-l)); border-bottom: 0; }
+  .filterbar .label, .filters { display: none; }
+  .status { margin: 0; font-size: 11px; }
+
+  .board { padding: 2px calc(12px + var(--safe-r)) calc(96px + var(--safe-b)) calc(12px + var(--safe-l)); }
+  .grid { columns: auto; display: flex; align-items: flex-start; gap: 10px; }
+  .col { flex: 1 1 0; min-width: 0; }
+  .card { margin-bottom: 10px; scroll-margin: calc(var(--top-h) + 72px) 0 96px; }
+  .card .cap span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* Add button, by your thumb */
+  .fab { display: block; position: fixed; right: calc(16px + var(--safe-r)); bottom: calc(16px + var(--safe-b)); z-index: 10; min-width: 96px; height: 56px; padding: 0 20px; border: 1px solid var(--ink); background: var(--ink); color: var(--bg); font-size: 14px; box-shadow: 0 0 16px var(--accent); }
+
+  /* An open image fills the screen */
+  body.panel-open { overflow: hidden; }
+  .panel { position: fixed; inset: 0; max-width: none; max-height: none; z-index: 20; border-left: 0; overscroll-behavior: contain; padding: 0 var(--safe-r) var(--safe-b) var(--safe-l); }
+  .panel-bar { display: flex; align-items: center; position: sticky; top: 0; z-index: 2; height: calc(53px + var(--safe-t)); padding-top: var(--safe-t); background: var(--bg); border-bottom: 1px solid var(--ink); }
+  .panel-bar button { width: 52px; height: 52px; border: 0; border-right: 1px solid var(--ink); background: none; font-size: 18px; }
+  .panel-bar button:disabled { color: #BBB; }
+  .panel-bar span { padding-left: 16px; color: var(--quiet); }
+  .panel .close { position: fixed; top: var(--safe-t); right: var(--safe-r); z-index: 3; width: 52px; height: 52px; border: 0; border-left: 1px solid var(--ink); font-size: 22px; }
+  .panel .preview { max-height: 58dvh; touch-action: pan-y pinch-zoom; }
+  .panel .inner { padding: 20px 16px 32px; }
+  .panel input.name { min-height: 44px; margin: 0; padding: 4px 10px; font-size: 17px; }
+  .panel .meta { line-height: 1.6; overflow-wrap: anywhere; }
+  .panel .meta a { display: inline-block; padding: 8px 0; }
+  .tag { font-size: 13px; padding: 0 0 0 12px; gap: 0; }
+  .tag button { width: 44px; height: 42px; font-size: 18px; }
+  .tag-entry .btn { display: inline-flex; height: auto; min-height: 44px; }
+  .actions .btn { flex: 1 1 auto; justify-content: center; height: 48px; }
+  .actions .wide { flex-basis: 100%; }
+
+  /* Batch upload slides up from the bottom */
+  .sheet { width: 100%; max-width: none; max-height: 92dvh; margin: auto 0 0; border-width: 1px 0 0; overscroll-behavior: contain; }
+  .sheet-inner { padding: 20px 16px calc(20px + var(--safe-b)); gap: 16px; }
+}
+
+/* Phone held sideways: image on the left, details on the right */
+@media (pointer: coarse) and (max-height: 500px) and (orientation: landscape) {
+  .panel-wrap { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+  .panel-bar { grid-column: 1 / -1; }
+  .panel .preview { position: sticky; top: calc(53px + var(--safe-t)); height: calc(100dvh - 53px - var(--safe-t)); max-height: none; border-bottom: 0; border-right: 1px solid var(--ink); }
+}
+
+/* Touch screens keep hover styles stuck on after a tap, so switch them off */
+@media (hover: none) {
+  .side-link:not(.on):hover { background: none; }
+  .card:not(.sel):hover { box-shadow: none; }
+  .btn.danger:hover { background: transparent; border-color: var(--ink); color: var(--ink); }
 }

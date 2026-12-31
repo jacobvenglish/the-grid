@@ -14,6 +14,9 @@ const state = {
 
 // ---------- small helpers ----------
 
+// Phones and small tablets, including a phone held sideways. Keep in step with style.css.
+const phone = window.matchMedia('(max-width: 900px), (pointer: coarse) and (max-height: 500px)');
+
 // Builds an element. Text always goes in as textContent, so nothing is ever run as HTML.
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -59,12 +62,17 @@ function hostOf(url) {
 
 // ---------- loading ----------
 
+let loadCount = 0;
+
 async function loadItems() {
+  const thisLoad = ++loadCount;
   const params = new URLSearchParams();
   if (state.q) params.set('q', state.q);
   if (state.tag) params.set('tag', state.tag);
   setStatus('LOADING');
-  state.items = await api(`/api/items?${params}`);
+  const items = await api(`/api/items?${params}`);
+  if (thisLoad !== loadCount) return; // a newer search already started, skip this one
+  state.items = items;
   renderGrid();
   renderFilters();
 }
@@ -82,9 +90,21 @@ async function refresh() {
 
 // ---------- rendering ----------
 
+// On phones, cards go into the shortest column so the newest are always at the top.
+// Returns 0 on bigger screens, where style.css lays out the columns.
+function columnCount() {
+  if (!phone.matches) return 0;
+  return Math.max(2, Math.floor(window.innerWidth / 200));
+}
+
+let shownColumns = 0;
+
 function renderGrid() {
   const grid = $('#grid');
   grid.replaceChildren();
+  shownColumns = columnCount();
+  const cols = Array.from({ length: shownColumns }, () => ({ node: el('div', { class: 'col' }), height: 0 }));
+  grid.append(...cols.map((c) => c.node));
   for (const item of state.items) {
     const img = el('img', {
       src: item.url,
@@ -104,13 +124,19 @@ function renderGrid() {
       'aria-label': `Open ${item.filename}`,
       onclick: () => select(item.id),
     }, img, caption);
-    grid.append(card);
+    if (cols.length) {
+      const col = cols.reduce((a, b) => (b.height < a.height ? b : a));
+      col.node.append(card);
+      col.height += (item.width && item.height ? item.height / item.width : 1) + 0.2;
+    } else {
+      grid.append(card);
+    }
   }
   const filtered = state.q || state.tag;
   $('#empty').hidden = state.items.length > 0;
   $('#empty').querySelector('p:last-child').textContent = filtered
     ? 'No matches. Try fewer words or clear the filter.'
-    : 'Drop some images in to start your library.';
+    : phone.matches ? 'Tap + ADD to start your library.' : 'Drop some images in to start your library.';
   setStatus(`${state.items.length} ITEM${state.items.length === 1 ? '' : 'S'} · NEWEST FIRST`);
 }
 
@@ -151,6 +177,10 @@ function setTag(name) {
   state.tag = name;
   loadItems();
   renderTags();
+  if (phone.matches) {
+    window.scrollTo(0, 0);
+    $('.side .side-link.on')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
 }
 
 function clearSearch() {
@@ -164,29 +194,75 @@ $('#search').addEventListener('input', debounce((e) => {
   loadItems();
 }, 250));
 
+// The keyboard's search key puts the keyboard away so you can see the results.
+$('#search').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+
 $('#allLink').addEventListener('click', () => setTag(''));
+
+// Turning the phone sideways changes how many columns fit.
+window.addEventListener('resize', () => { if (columnCount() !== shownColumns) renderGrid(); });
 
 // ---------- detail panel ----------
 
 function select(id) {
+  finishEditing();
   state.selectedId = id;
   document.querySelectorAll('.card').forEach((c) => c.classList.toggle('sel', c.dataset.id === id));
   renderPanel();
+  $('#panel').scrollTop = 0;
+  // On phones the panel fills the screen, so the back button or back swipe should close it.
+  if (phone.matches && !history.state?.panel) history.pushState({ panel: true }, '');
+}
+
+// Leaving a field is what saves it, so do that before the panel changes or closes.
+function finishEditing() {
+  if ($('#panel').contains(document.activeElement)) document.activeElement.blur();
+}
+
+function hidePanel() {
+  finishEditing();
+  if (phone.matches) document.querySelector('.card.sel')?.scrollIntoView({ block: 'nearest' });
+  state.selectedId = null;
+  $('#panel').hidden = true;
+  document.body.classList.remove('panel-open');
+  document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
 }
 
 function closePanel() {
-  state.selectedId = null;
-  $('#panel').hidden = true;
-  document.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
+  hidePanel();
+  if (history.state?.panel) history.back();
 }
+
+window.addEventListener('popstate', () => { if (state.selectedId && !history.state?.panel) hidePanel(); });
 
 function currentItem() {
   return state.items.find((i) => i.id === state.selectedId);
 }
 
-async function save(changes) {
-  const item = currentItem();
-  if (!item) return;
+// Moves to the next (1) or previous (-1) image in the current view.
+function step(by) {
+  const next = state.items[state.items.findIndex((i) => i.id === state.selectedId) + by];
+  if (next) select(next.id);
+}
+
+// Swipe left or right on the image to move between items.
+function addSwipe(node) {
+  let start = null;
+  node.addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    const nearEdge = t.clientX < 24 || t.clientX > window.innerWidth - 24; // leave the phone's back swipe alone
+    start = e.touches.length === 1 && !nearEdge ? { x: t.clientX, y: t.clientY } : null;
+  }, { passive: true });
+  node.addEventListener('touchend', (e) => {
+    if (!start || !phone.matches) return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    start = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+  });
+}
+
+async function save(item, changes) {
   const flag = $('#savedFlag');
   if (flag) flag.textContent = 'SAVING';
   try {
@@ -198,12 +274,39 @@ async function save(changes) {
     Object.assign(item, updated);
     if (flag) flag.textContent = 'SAVED';
     if ('tags' in changes) {
-      renderPanel();
+      if (item.id === state.selectedId) renderItemTags(item);
       renderGrid();
       loadTags();
     }
+    return true;
   } catch (e) {
-    if (flag) flag.textContent = `NOT SAVED: ${e.message}`.toUpperCase();
+    const message = `NOT SAVED: ${e.message}`.toUpperCase();
+    if (flag?.isConnected && item.id === state.selectedId) flag.textContent = message;
+    else setStatus(message);
+    return false;
+  }
+}
+
+// Redraws only the tag chips, so the keyboard stays open while you add several.
+function renderItemTags(item) {
+  const box = $('#itemTags');
+  if (!box) return;
+  box.hidden = !item.tags.length;
+  box.replaceChildren(...item.tags.map((t) =>
+    el('span', { class: 'tag' }, t,
+      el('button', { 'aria-label': `Remove tag ${t}`, onclick: () => save(item, { tags: item.tags.filter((x) => x !== t) }) }, '×'))
+  ));
+}
+
+// Opens the phone's share menu with the actual image, for Save to Photos, AirDrop, Messages and so on.
+async function shareItem(item) {
+  try {
+    const blob = await (await fetch(item.url)).blob();
+    const file = new File([blob], item.filename, { type: item.mime });
+    if (!navigator.canShare?.({ files: [file] })) throw new Error('this file type cannot be shared here');
+    await navigator.share({ files: [file] });
+  } catch (e) {
+    if (e.name !== 'AbortError') alert(`Could not share: ${e.message}`);
   }
 }
 
@@ -212,26 +315,34 @@ function renderPanel() {
   const panel = $('#panel');
   if (!item) { panel.hidden = true; return; }
 
+  const addTags = async (input) => {
+    const names = input.value.split(',').map((s) => s.trim()).filter(Boolean);
+    if (!names.length) return;
+    const typed = input.value;
+    input.value = '';
+    const ok = await save(item, { tags: [...item.tags, ...names] });
+    if (!ok && !input.value) input.value = typed;
+  };
+
   const tagInput = el('input', {
     type: 'text',
     placeholder: 'Add a tag, press Enter',
     'aria-label': 'Add a tag',
+    autocomplete: 'off',
+    autocapitalize: 'none',
+    enterkeyhint: 'done',
     onkeydown: (e) => {
-      if (e.key === 'Enter' || e.key === ',') {
+      if (e.key === 'Enter') {
         e.preventDefault();
-        const names = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
-        if (names.length) save({ tags: [...item.tags, ...names] });
+        addTags(e.target);
       }
-      if (e.key === 'Backspace' && !e.target.value && item.tags.length) {
-        save({ tags: item.tags.slice(0, -1) });
+      if (e.key === 'Backspace' && !e.repeat && !e.target.value && item.tags.length) {
+        save(item, { tags: item.tags.slice(0, -1) });
       }
     },
+    // Phone keyboards don't report which key was pressed, so watch for the comma itself.
+    oninput: (e) => { if (e.target.value.includes(',')) addTags(e.target); },
   });
-
-  const tagChips = item.tags.map((t) =>
-    el('span', { class: 'tag' }, t,
-      el('button', { 'aria-label': `Remove tag ${t}`, onclick: () => save({ tags: item.tags.filter((x) => x !== t) }) }, '×'))
-  );
 
   const source = item.source_url;
   const meta = el('div', { class: 'meta' },
@@ -241,45 +352,66 @@ function renderPanel() {
     source ? el('a', { href: source, target: '_blank', rel: 'noopener noreferrer', text: hostOf(source) || 'SOURCE' }) : '',
   );
 
+  const preview = el('img', { class: 'preview', src: item.url, alt: item.filename });
+  addSwipe(preview);
+
+  const index = state.items.indexOf(item);
+  const canShare = phone.matches && navigator.share && navigator.canShare;
+
   panel.replaceChildren(el('div', { class: 'panel-wrap' },
+    el('div', { class: 'panel-bar mono' },
+      el('button', { 'aria-label': 'Previous image', disabled: index === 0, onclick: () => step(-1) }, '←'),
+      el('button', { 'aria-label': 'Next image', disabled: index === state.items.length - 1, onclick: () => step(1) }, '→'),
+      el('span', { text: `${index + 1} / ${state.items.length}` }),
+    ),
     el('button', { class: 'close', 'aria-label': 'Close', onclick: closePanel }, '×'),
-    el('img', { class: 'preview', src: item.url, alt: item.filename }),
+    preview,
     el('div', { class: 'inner' },
       el('div', { class: 'row' },
         el('input', {
           class: 'name', type: 'text', value: item.filename, 'aria-label': 'Filename',
-          onchange: (e) => save({ filename: e.target.value }),
+          autocapitalize: 'none', enterkeyhint: 'done',
+          onchange: (e) => save(item, { filename: e.target.value }),
+          onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         }),
         meta,
       ),
       el('div', { class: 'row' },
         el('div', { class: 'label mono', text: 'TAGS' }),
-        tagChips.length ? el('div', { class: 'tags' }, tagChips) : '',
-        tagInput,
+        el('div', { class: 'tags', id: 'itemTags' }),
+        el('div', { class: 'tag-entry' },
+          tagInput,
+          // Keeps focus in the field, so tapping ADD doesn't close the keyboard.
+          el('button', { class: 'btn', onpointerdown: (e) => e.preventDefault(), onclick: () => addTags(tagInput) }, 'ADD'),
+        ),
       ),
       el('div', { class: 'row' },
         el('label', { class: 'label mono', for: 'note', text: 'NOTE' }),
         el('textarea', {
           id: 'note', placeholder: 'Why you saved it, where it could go',
-          onchange: (e) => save({ note: e.target.value }),
+          onchange: (e) => save(item, { note: e.target.value }),
         }, item.note),
       ),
       el('div', { class: 'row' },
         el('label', { class: 'label mono', for: 'source', text: 'SOURCE LINK' }),
         el('input', {
-          id: 'source', type: 'url', value: source, placeholder: 'https://',
-          onchange: (e) => save({ source_url: e.target.value }),
+          id: 'source', type: 'url', value: source, placeholder: 'https://', enterkeyhint: 'done',
+          onchange: (e) => save(item, { source_url: e.target.value }),
+          onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
         }),
       ),
       el('div', { class: 'saved', id: 'savedFlag' }),
       el('div', { class: 'actions' },
-        el('a', { class: 'btn primary', href: item.url, download: item.filename, text: 'DOWNLOAD' }),
+        canShare ? el('button', { class: 'btn primary wide', onclick: () => shareItem(item) }, 'SHARE OR SAVE TO PHOTOS') : '',
+        el('a', { class: canShare ? 'btn' : 'btn primary', href: item.url, download: item.filename, text: 'DOWNLOAD' }),
         el('a', { class: 'btn', href: item.url, target: '_blank', rel: 'noopener', text: 'OPEN FULL' }),
         el('button', { class: 'btn danger', onclick: () => removeItem(item) }, 'DELETE'),
       ),
     ),
   ));
+  renderItemTags(item);
   panel.hidden = false;
+  document.body.classList.add('panel-open');
 }
 
 async function removeItem(item) {
@@ -343,7 +475,9 @@ function askBatchDetails(files, sourceUrl) {
 
     sheet.returnValue = '';
     sheet.showModal();
-    $('#batchTags').focus();
+    // On phones, don't let the keyboard cover the sheet before you've seen it.
+    if (phone.matches) document.activeElement?.blur();
+    else $('#batchTags').focus();
   });
 }
 
@@ -361,7 +495,10 @@ async function uploadFiles(fileList, sourceUrl = '') {
   let lastId = null;
   const failed = [];
   for (const file of files) {
-    setStatus(`UPLOADING ${done + 1}/${files.length}`);
+    const n = done + failed.length + 1;
+    setStatus(`UPLOADING ${n}/${files.length}`);
+    $('#fab').textContent = `${n}/${files.length}`;
+    $('#fab').disabled = true;
     const { width, height } = await imageSize(file);
     const form = new FormData();
     form.append('file', file);
@@ -378,6 +515,8 @@ async function uploadFiles(fileList, sourceUrl = '') {
       failed.push(`${file.name}: ${e.message}`);
     }
   }
+  $('#fab').textContent = '+ ADD';
+  $('#fab').disabled = false;
   await refresh();
   // A single image opens straight away so you can tag it.
   if (files.length === 1 && lastId) select(lastId);
@@ -385,6 +524,7 @@ async function uploadFiles(fileList, sourceUrl = '') {
 }
 
 $('#uploadBtn').addEventListener('click', () => $('#fileInput').click());
+$('#fab').addEventListener('click', () => $('#fileInput').click());
 $('#fileInput').addEventListener('change', (e) => {
   uploadFiles(e.target.files);
   e.target.value = '';
